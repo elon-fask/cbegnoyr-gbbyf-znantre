@@ -1,0 +1,6 @@
+.git
+data/
+*.zip
+.env
+README.md
+docs/

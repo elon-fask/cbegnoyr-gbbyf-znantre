@@ -1,0 +1,51 @@
+# Our Free Model — Docker Compose
+# Source: https://github.com/Ebony-Vinyl/dsh-our-free-model
+#
+# Quick start:
+#   docker compose up -d --build
+#   docker compose logs -f ofm          # read the one-time management link
+#   ./scripts/get-key.sh                # print the local API key
+#
+# Upgrade to a newer release:
+#   OFM_REF=v2.9.3 docker compose up -d --build
+
+services:
+  ofm:
+    build:
+      context: .
+      args:
+        OFM_REF: ${OFM_REF:-v2.9.2}
+    image: ofm-standalone:${OFM_REF:-v2.9.2}
+    container_name: ofm-standalone
+    environment:
+      # Main service (management UI + local OpenAI-compatible API).
+      # Binds 127.0.0.1 inside the container; ENABLE_SOCAT republishes it.
+      OFM_PORT: "18900"
+      ENABLE_SOCAT: "1"
+
+      # LAN inference relay: binds 0.0.0.0, inference only, separate key.
+      # Disable with ENABLE_LAN=0 if you only need local access.
+      ENABLE_LAN: "1"
+      LAN_PORT: "18901"
+
+      # "1" = skip startup/periodic model refresh; manual refresh still works.
+      NO_REFRESH: "0"
+    ports:
+      - "${OFM_PORT:-18900}:18900"   # management UI + local API (via socat)
+      - "${LAN_PORT:-18901}:18901"   # LAN relay (OpenAI-compatible, LAN key)
+    volumes:
+      - ofm_data:/data               # settings, keys, usage stats (persisted)
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - "CMD"
+        - "node"
+        - "-e"
+        - "fetch('http://127.0.0.1:18900/').then(r=>process.exit(r.status>=500?1:0)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+volumes:
+  ofm_data:
