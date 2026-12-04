@@ -52,6 +52,6 @@ PY
 masked="${KEY:0:6}…${KEY: -4}"
 echo "[sync] OFM_API_KEY=$masked written to .env"
 
-# Recreate Open WebUI so it picks up the new key.
-docker compose up -d open-webui
+# Recreate Open WebUI so it picks up the new key (env changes need a recreate).
+docker compose up -d --force-recreate open-webui
 echo "[sync] Open WebUI reloaded: http://localhost:3000"

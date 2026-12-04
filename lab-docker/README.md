@@ -100,6 +100,29 @@ Then open:
   scheduled jobs and reuse one model instead of fanning out.
 - Keep secrets out of public model prompts (Kilo free pool may log prompts).
 
+## Models missing from the Open WebUI selector
+
+Run the diagnostic first:
+
+```bash
+./scripts/check-ofm-connection.sh
+```
+
+It checks the OFM key, `localhost:18900/v1/models` from the host, and the
+Open WebUI container reaching OFM through `host.docker.internal`. Most common
+causes, in order:
+
+1. **Key never synced** — `./scripts/sync-ofm-key.sh`, wait for Open WebUI to
+   restart, hard-refresh the browser (Ctrl+Shift+R).
+2. **Connection added manually in the UI instead of env** — avatar (bottom-left)
+   → Settings → Connections (Admin Settings → External Connections → OpenAI API):
+   URL `http://host.docker.internal:18900/v1`, Key = forwardKey; save and refresh.
+3. **Container cannot reach the host (rootless/old Docker)** — the script prints
+   the fix: set `OFM_BASE_URL=http://<LAN-IP>:18900/v1` in `.env` (`hostname -I`
+   to get the IP), then `docker compose up -d --force-recreate open-webui`.
+4. **Model access restricted** — Admin Settings → Models: the external models
+   must be visible to the signed-in user.
+
 ## Troubleshooting
 
 **Chat UI shows no models / 401.** Run `./scripts/sync-ofm-key.sh`, wait for
