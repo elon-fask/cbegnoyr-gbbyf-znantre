@@ -18,6 +18,8 @@ ENABLE_LAN="${ENABLE_LAN:-1}"
 NO_REFRESH="${NO_REFRESH:-0}"
 
 mkdir -p "$DATA_DIR"
+# Best-effort: with a bind-mounted host dir the container uid must be able to write.
+chmod 777 "$DATA_DIR" 2>/dev/null || true
 
 ARGS=(--data-dir "$DATA_DIR" --port "$PORT")
 [[ "$NO_REFRESH" == "1" ]] && ARGS+=(--no-refresh)

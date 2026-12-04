@@ -1,10 +1,16 @@
 # Our Free Model — Docker Compose
 # Source: https://github.com/Ebony-Vinyl/dsh-our-free-model
 #
+# Recommended layout when /home/$USER is full (42 workstation):
+#   project  -> /goinfre/$USER/ofm-docker   (this directory)
+#   app data -> ./data                      (bind mount, lives next to project)
+#   images / build cache -> daemon data-root (see scripts/setup-docker-goinfre.sh)
+#
 # Quick start:
+#   ./scripts/setup-docker-goinfre.sh
 #   docker compose up -d --build
-#   docker compose logs -f ofm          # read the one-time management link
-#   ./scripts/get-key.sh                # print the local API key
+#   docker compose logs -f ofm          # one-time management link
+#   ./scripts/get-key.sh                # print API keys
 #
 # Upgrade to a newer release:
 #   OFM_REF=v2.9.3 docker compose up -d --build
@@ -34,7 +40,9 @@ services:
       - "${OFM_PORT:-18900}:18900"   # management UI + local API (via socat)
       - "${LAN_PORT:-18901}:18901"   # LAN relay (OpenAI-compatible, LAN key)
     volumes:
-      - ofm_data:/data               # settings, keys, usage stats (persisted)
+      # Bind mount: settings.json (keys), usage stats, lock file live in
+      # ./data next to this file, so everything stays on /goinfre.
+      - ./data:/data
     restart: unless-stopped
     healthcheck:
       test:
@@ -46,6 +54,3 @@ services:
       timeout: 5s
       retries: 5
       start_period: 25s
-
-volumes:
-  ofm_data:

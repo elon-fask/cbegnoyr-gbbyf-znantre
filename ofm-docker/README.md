@@ -11,6 +11,10 @@ container and exposes:
   **no login, no account, no API key**;
 - optional **LAN relay** so other machines can call the models over the network.
 
+This package is built for workstations where `/home/$USER` is full (e.g. 42
+sessions): **project files, app data, Docker CLI state, build cache and image
+storage all live under `/goinfre/$USER`**.
+
 ## Plugin mode vs standalone mode — read this first
 
 The upstream repository is a **plugin for dsh (DeepSeek Harness)**, which is an
@@ -27,30 +31,78 @@ on a desktop machine instead.
 
 ## Requirements
 
-- Docker Engine 24+ and the Docker Compose plugin (`docker compose version`)
+- Docker Engine + Compose plugin (`docker compose version`)
+- A writable `/goinfre/$USER` directory
 - Outbound network access (the free lanes call upstream model gateways)
 
-## Quick start
+## Run everything from /goinfre (home partition full)
 
-```bash
-cd ofm-docker
-docker compose up -d --build      # first build downloads the pinned release tarball
-docker compose logs -f ofm        # watch boot; the management link is printed here
+Typical symptom:
+
+```
+mkdir /home/$USER/.docker/buildx: no space left on device
 ```
 
-Open the **management link** shown in the logs. It looks like
-`http://127.0.0.1:18900/<bootstrap-fragment>` — replace the host with
-`http://localhost:18900/...` because port 18900 is published to your machine.
-The bootstrap link expires after 10 minutes; if it does, log in with the
-`forwardKey` from `./scripts/get-key.sh` (the management login page accepts it).
+Everything heavy moves to `/goinfre/$USER`:
 
-### Keys
+| What | Location on goinfre |
+|------|----------------------|
+| Project files | `/goinfre/$USER/ofm-docker` |
+| App data (keys, stats) | `/goinfre/$USER/ofm-docker/data` (bind mount `./data:/data`) |
+| Docker CLI config + buildx metadata | `/goinfre/$USER/.docker` (`DOCKER_CONFIG`) |
+| Images, containers, volumes, build cache | `/goinfre/$USER/docker-data` (daemon `data-root`) |
+
+### Steps
+
+```bash
+# 1. Put the project on goinfre (do not keep it under /home)
+mkdir -p /goinfre/$USER
+unzip ofm-docker.zip -d /goinfre/$USER/
+cd /goinfre/$USER/ofm-docker
+
+# 2. One-time setup: redirect Docker state to goinfre
+./scripts/setup-docker-goinfre.sh
+
+# 3. Load the exports in this shell (rc files are also patched for future shells)
+export DOCKER_CONFIG=/goinfre/$USER/.docker
+
+# 4. Build and start
+docker compose up -d --build
+docker compose logs -f ofm        # one-time management link (10 min)
+```
+
+### No sudo on the machine?
+
+`setup-docker-goinfre.sh` changes the system daemon `data-root` only when
+passwordless sudo works. Otherwise run the personal rootless daemon:
+
+```bash
+./scripts/start-rootless-docker.sh        # keep this terminal open
+# in another terminal:
+export DOCKER_HOST=unix:///goinfre/$USER/docker.sock
+export DOCKER_CONFIG=/goinfre/$USER/.docker
+cd /goinfre/$USER/ofm-docker && docker compose up -d --build
+```
+
+### Verify nothing is writing to /home anymore
+
+```bash
+docker info | grep "Docker Root Dir"      # expect /goinfre/$USER/docker-data
+docker system df                          # images / build cache on goinfre
+df -h /goinfre/$USER /home/$USER
+```
+
+## Keys and first login
 
 ```bash
 ./scripts/get-key.sh
 # local API  : forwardKey       -> http://localhost:18900/v1  (Bearer)
 # LAN relay  : standaloneLanKey -> http://<host-ip>:18901/v1 (Bearer)
 ```
+
+The management link printed in `docker compose logs` expires after 10 minutes.
+If it does, open `http://localhost:18900/` and log in with the `forwardKey`
+printed by `./scripts/get-key.sh`.
 
 ### Call the API
 
@@ -59,10 +111,8 @@ KEY="$(docker compose exec -T ofm node -e '
 const s=JSON.parse(require("fs").readFileSync("/data/settings.json","utf8"));
 process.stdout.write(s.forwardKey)')"
 
-# list available models
 curl http://localhost:18900/v1/models -H "Authorization: Bearer $KEY"
 
-# chat completion
 curl http://localhost:18900/v1/chat/completions \
   -H "Authorization: Bearer $KEY" \
   -H "Content-Type: application/json" \
@@ -83,8 +133,7 @@ curl http://localhost:18900/v1/chat/completions \
 
 The main service **binds loopback by design** (the upstream code refuses any
 non-loopback host). `socat` in the entrypoint republishes it for bridge-mode
-port publishing. On a Linux host you can alternatively use host networking
-(`network_mode: host` in `docker-compose.yml`) and remove the socat layer.
+port publishing.
 
 ## Configuration (environment variables)
 
@@ -96,31 +145,39 @@ port publishing. On a Linux host you can alternatively use host networking
 | `ENABLE_LAN` | `1` | Enable the `0.0.0.0` inference relay |
 | `LAN_PORT` | `18901` | LAN relay port |
 | `NO_REFRESH` | `0` | `1` skips startup/periodic model-list refresh; manual refresh still works |
+| `DOCKER_CONFIG` | — | Set by `setup-docker-goinfre.sh` to `/goinfre/$USER/.docker` |
+| `DOCKER_HOST` | — | Rootless fallback socket: `unix:///goinfre/$USER/docker.sock` |
 
 A `.env` file at the project root overrides Compose variables (see `.env.example`).
 
 ## Data persistence
 
-All state lives in the Docker volume `ofm_data` mounted at `/data`
-(`OFM_HOME`): `settings.json` (API keys, channel tokens), usage stats,
-the service lock and cached model lists. Keys survive container rebuilds.
+App state lives in the bind mount `./data` (`/data` in the container):
+`settings.json` (API keys, channel tokens), usage stats, service lock and
+cached model lists. Because it is a bind mount next to the project on
+goinfre, keys survive container rebuilds and image prunes.
 
 ```bash
 docker compose logs -f ofm     # follow logs
 docker compose restart ofm     # restart
-docker compose down            # stop, keep data
-docker compose down -v         # stop AND delete all data/keys
+docker compose down            # stop, keep data in ./data
+rm -rf ./data                  # wipe keys/stats manually
 ```
 
 ## Upgrade
 
 ```bash
+cd /goinfre/$USER/ofm-docker
 OFM_REF=v2.9.3 docker compose up -d --build
 ```
 
 Check the upstream [Releases](https://github.com/Ebony-Vinyl/dsh-our-free-model/releases)
 page for the latest stable tag (tags ending in `-macos-unofficial` are community
-desktop builds, not server releases).
+desktop builds, not server releases). Old images can be pruned afterwards:
+
+```bash
+docker image prune -f
+```
 
 ## Security and limitations (from upstream docs)
 
@@ -135,19 +192,25 @@ desktop builds, not server releases).
   only, never the management endpoints.
 - Models come from third-party upstream gateways the author does not control;
   availability and model names can change without notice.
+- **goinfre is scratch space, not a backup:** it can be cleared between
+  sessions; keys/settings in `./data` should be exported from the management
+  UI if you need them back. Images and build cache are rebuildable.
 - Upstream license: MIT for the plugin code; bundled third-party components
-  keep their own terms (see the release `LICENSE` files).
+  keep their own terms.
 
 ## Layout
 
 ```
 ofm-docker/
-├── Dockerfile             # node:22-slim + pinned upstream release tarball
-├── docker-compose.yml     # service, ports, volume, healthcheck
-├── .env.example           # optional overrides
+├── Dockerfile              # node:22-slim + pinned upstream release tarball
+├── docker-compose.yml      # service, ports, bind mount ./data, healthcheck
+├── .env.example            # optional overrides
 ├── .dockerignore
+├── README.md
 └── scripts/
-    ├── entrypoint.sh      # starts node CLI + optional socat forwarder
-    ├── get-key.sh         # prints forwardKey / standaloneLanKey from the volume
-    └── test-api.sh        # GET /v1/models smoke test with the local key
+    ├── setup-docker-goinfre.sh   # redirect CLI/buildx/daemon state to goinfre
+    ├── start-rootless-docker.sh  # no-sudo daemon on goinfre
+    ├── entrypoint.sh             # node CLI + optional socat forwarder
+    ├── get-key.sh                # prints forwardKey / standaloneLanKey
+    └── test-api.sh               # GET /v1/models smoke test
 ```
