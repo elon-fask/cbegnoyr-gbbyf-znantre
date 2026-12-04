@@ -138,6 +138,31 @@ curl http://localhost:18900/v1/chat/completions \
 
 `./scripts/test-api.sh` runs the model-list smoke test automatically.
 
+### Interactive chat CLI (OpenCode style)
+
+`./scripts/ofm-chat.sh` is a terminal client: it auto-loads the `forwardKey`,
+shows the live model list, lets you pick one, then keeps a multi-turn history
+with streaming answers.
+
+```bash
+./scripts/ofm-chat.sh                    # interactive REPL
+./scripts/ofm-chat.sh "explain linked lists in C"   # one-shot turn
+```
+
+REPL commands:
+
+| Command | Action |
+|---|---|
+| `/models` | list available models |
+| `/model` | reopen the model picker |
+| `/clear` | erase conversation history |
+| `/key` | show the masked active key |
+| `/help` | command list |
+| `/quit` | exit |
+
+History persists in `.ofm-chat-history.jsonl` next to the compose file; set
+`OFM_MODEL=<id>` to skip the picker in one-shot mode.
+
 **LAN relay note:** the log's `172.18.0.2` address is the Docker bridge IP of
 the container. Other machines on your LAN must use the **host's** LAN IP
 (`hostname -I` on the host), e.g. `http://192.168.x.x:18901/v1`, with the
@@ -195,12 +220,14 @@ a stale lock file or a leftover node process holding the lock socket.
    ./scripts/reset.sh
    ```
 
-2. Manual equivalent:
+2. Manual equivalent — fix permissions **inside the container**, because files
+   were created by the container uid and host-side `chmod ./data` fails with
+   `Operation not permitted` (those errors are expected and harmless):
 
    ```bash
    docker compose down
-   rm -f ./data/service.lock
-   chmod -R 777 ./data
+   docker compose run --rm --user root --entrypoint sh ofm -c \
+     'chmod -R u+rwX /data 2>/dev/null || true; chmod 777 /data; rm -f /data/service.lock'
    docker compose up -d --build     # --build IS required after replacing files
    ```
 
@@ -278,5 +305,6 @@ ofm-docker/
     ├── entrypoint.sh             # node CLI + optional socat forwarder
     ├── reset.sh                  # recovery from a restart loop / stale lock
     ├── get-key.sh                # prints forwardKey / standaloneLanKey
+    ├── ofm-chat.sh               # interactive OpenCode-style chat CLI
     └── test-api.sh               # GET /v1/models smoke test
 ```
