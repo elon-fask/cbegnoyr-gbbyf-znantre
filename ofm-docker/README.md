@@ -101,8 +101,10 @@ df -h /goinfre/$USER /home/$USER
 ```
 
 The management link printed in `docker compose logs` expires after 10 minutes.
-If it does, open `http://localhost:18900/` and log in with the `forwardKey`
-printed by `./scripts/get-key.sh`.
+It shows the internal address `http://127.0.0.1:19000/#login=...`; open it as
+**`http://localhost:18900/#login=...`** instead (same `#login=...` fragment,
+host port through socat). If the link expires, open `http://localhost:18900/`
+and log in with the `forwardKey` printed by `./scripts/get-key.sh`.
 
 ### Call the API
 
@@ -128,19 +130,23 @@ curl http://localhost:18900/v1/chat/completions \
 
 | Port | Binding inside container | Purpose |
 |------|--------------------------|---------|
-| `18900` | `127.0.0.1`, republished by `socat` on `0.0.0.0` | Management UI + local OpenAI-compatible API (`forwardKey`) |
+| `18900` | `0.0.0.0` = `socat` forwarder, then `127.0.0.1:19000` = node | Management UI + local OpenAI-compatible API (`forwardKey`) |
+| `19000` | `127.0.0.1` (internal, never published) | Node service itself; socat proxies `18900` → `19000` |
 | `18901` | `0.0.0.0` (LAN relay, when `ENABLE_LAN=1`) | Inference-only API on the LAN (`standaloneLanKey`); management UI is never exposed here |
 
 The main service **binds loopback by design** (the upstream code refuses any
-non-loopback host). `socat` in the entrypoint republishes it for bridge-mode
-port publishing.
+non-loopback host). Node listens on internal `19000`; `socat` publishes it on
+`18900`. The two must stay on different ports — otherwise `socat` holding
+`0.0.0.0:18900` makes node's loopback bind fail with `EADDRINUSE` and node
+silently falls back to another port.
 
 ## Configuration (environment variables)
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `OFM_REF` | `v2.9.2` | Upstream git tag built into the image (build-time arg) |
-| `OFM_PORT` | `18900` | Main service port (management UI + local API) |
+| `OFM_PORT` | `18900` | Published port: `socat` listens here and Docker maps it |
+| `OFM_INTERNAL_PORT` | `19000` | Node loopback listener inside the container; keep different from `OFM_PORT` |
 | `ENABLE_SOCAT` | `1` | Republish the loopback service on `0.0.0.0` for Docker ports |
 | `ENABLE_LAN` | `1` | Enable the `0.0.0.0` inference relay |
 | `LAN_PORT` | `18901` | LAN relay port |
@@ -149,6 +155,17 @@ port publishing.
 | `DOCKER_HOST` | — | Rootless fallback socket: `unix:///goinfre/$USER/docker.sock` |
 
 A `.env` file at the project root overrides Compose variables (see `.env.example`).
+
+### Troubleshooting EADDRINUSE / hanging API calls
+
+- **Logs show `bind: port 18900 ... EADDRINUSE` and `listening on 18901 instead`:**
+  fixed by the split internal/published ports above; rebuild with
+  `docker compose up -d --build`.
+- **Host port already occupied** (error like `bind: address already in use`):
+  check with `ss -ltnp | grep -E ':18900|:18901'`, then change the published
+  host port in `docker-compose.yml`, e.g. `38900:18900`.
+- **`test-api.sh` hangs:** the service fell back to another port; check
+  `docker compose logs ofm`, rebuild, and re-run `./scripts/get-key.sh`.
 
 ## Data persistence
 

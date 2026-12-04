@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Container entrypoint for the Our Free Model standalone server.
 #
-# Layout inside the container:
-#   /app            pinned release source (read-only)
-#   /data           OFM_HOME — settings.json (keys), stats, lock file (volume)
+# Port layout inside the container (the service binds loopback only by design):
+#   node service : 127.0.0.1:$OFM_INTERNAL_PORT  (management UI + local API)
+#   socat         : 0.0.0.0:$OFM_PORT             (publishes the loopback
+#                  service so Docker can map the host port to it)
+#   LAN relay     : 0.0.0.0:$LAN_PORT             (inference-only, own key)
 #
-# The official service binds 127.0.0.1 by design. In bridge-mode Docker we
-# publish it through socat (ENABLE_SOCAT=1). The LAN relay (--lan) binds
-# 0.0.0.0 itself and needs no forwarder.
+# Node and socat use DIFFERENT ports: socat occupying 0.0.0.0:18900 first
+# would make node's bind of 127.0.0.1:18900 fail with EADDRINUSE.
 set -euo pipefail
 
 DATA_DIR="${OFM_HOME:-/data}"
-PORT="${OFM_PORT:-18900}"
+HOST_PORT="${OFM_PORT:-18900}"              # published port (socat listen)
+INTERNAL_PORT="${OFM_INTERNAL_PORT:-19000}" # node loopback listener
 LAN_PORT="${LAN_PORT:-18901}"
 ENABLE_SOCAT="${ENABLE_SOCAT:-1}"
 ENABLE_LAN="${ENABLE_LAN:-1}"
@@ -21,7 +23,7 @@ mkdir -p "$DATA_DIR"
 # Best-effort: with a bind-mounted host dir the container uid must be able to write.
 chmod 777 "$DATA_DIR" 2>/dev/null || true
 
-ARGS=(--data-dir "$DATA_DIR" --port "$PORT")
+ARGS=(--data-dir "$DATA_DIR" --port "$INTERNAL_PORT")
 [[ "$NO_REFRESH" == "1" ]] && ARGS+=(--no-refresh)
 [[ "$ENABLE_LAN" == "1" ]] && ARGS+=(--lan --lan-port "$LAN_PORT")
 
@@ -34,15 +36,15 @@ cleanup() {
 }
 trap cleanup TERM INT
 
-# Republish the loopback-only main listener on all interfaces.
+# Republish the loopback-only node service on a reachable port.
 if [[ "$ENABLE_SOCAT" == "1" ]]; then
-  socat TCP-LISTEN:"$PORT",fork,reuseaddr,bind=0.0.0.0 TCP:127.0.0.1:"$PORT" &
+  socat TCP-LISTEN:"$HOST_PORT",fork,reuseaddr,bind=0.0.0.0 TCP:127.0.0.1:"$INTERNAL_PORT" &
   SOCAT_PID=$!
-  echo "[entrypoint] socat forwarding 0.0.0.0:$PORT -> 127.0.0.1:$PORT"
+  echo "[entrypoint] socat forwarding 0.0.0.0:$HOST_PORT -> 127.0.0.1:$INTERNAL_PORT"
 fi
 
 echo "[entrypoint] starting standalone server (OFM_REF=${OFM_REF:-unknown})"
-echo "[entrypoint] data dir: $DATA_DIR | main port: $PORT | lan relay: ${ENABLE_LAN} (port $LAN_PORT)"
+echo "[entrypoint] data dir: $DATA_DIR | node: 127.0.0.1:$INTERNAL_PORT | lan relay: ${ENABLE_LAN} (port $LAN_PORT)"
 
 node /app/packages/standalone/cli.mjs "${ARGS[@]}" &
 NODE_PID=$!

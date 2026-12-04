@@ -24,10 +24,13 @@ services:
     image: ofm-standalone:${OFM_REF:-v2.9.2}
     container_name: ofm-standalone
     environment:
-      # Main service (management UI + local OpenAI-compatible API).
-      # Binds 127.0.0.1 inside the container; ENABLE_SOCAT republishes it.
+      # Published port: socat listens here on 0.0.0.0 and forwards to node.
       OFM_PORT: "18900"
       ENABLE_SOCAT: "1"
+
+      # Node service binds loopback only on this internal port (never published).
+      # Must differ from OFM_PORT to avoid EADDRINUSE between socat and node.
+      OFM_INTERNAL_PORT: "19000"
 
       # LAN inference relay: binds 0.0.0.0, inference only, separate key.
       # Disable with ENABLE_LAN=0 if you only need local access.
@@ -49,7 +52,7 @@ services:
         - "CMD"
         - "node"
         - "-e"
-        - "fetch('http://127.0.0.1:18900/').then(r=>process.exit(r.status>=500?1:0)).catch(()=>process.exit(1))"
+        - "fetch('http://127.0.0.1:19000/').then(r=>process.exit(r.status>=500?1:0)).catch(()=>process.exit(1))"
       interval: 15s
       timeout: 5s
       retries: 5
