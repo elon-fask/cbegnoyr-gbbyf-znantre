@@ -1,0 +1,28 @@
+name: ofm-launcher
+
+services:
+  ofm:
+    build:
+      context: .
+      args:
+        REPO_URL: ${REPO_URL:-https://github.com/Ebony-Vinyl/dsh-our-free-model.git}
+        GIT_REF: ${GIT_REF:-main}
+    image: ofm-launcher:local
+    container_name: ofm-launcher
+    environment:
+      OFM_HOME: /data
+      ENABLE_LAN: ${ENABLE_LAN:-1}
+      NO_REFRESH: ${NO_REFRESH:-0}
+    ports:
+      - "${OFM_PORT:-18900}:18900"
+      - "${LAN_PORT:-18901}:18901"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18900/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
