@@ -97,16 +97,28 @@ df -h /goinfre/$USER /home/$USER
 ```bash
 ./scripts/get-key.sh
 # local API  : forwardKey       -> http://localhost:18900/v1  (Bearer)
-# LAN relay  : standaloneLanKey -> http://<host-ip>:18901/v1 (Bearer)
+# LAN relay  : standaloneLanKey -> http://<host-LAN-IP>:18901/v1 (Bearer)
 ```
+
+### Which URL do I open?
+
+| URL | Where | What it serves |
+|-----|-------|----------------|
+| `http://localhost:18900/#login=...` | your browser | ✅ Management UI **and** local API (uses `forwardKey`) |
+| `http://<host-LAN-IP>:18901/v1` | other devices / API clients | LAN relay: **inference API only** (`standaloneLanKey`); no web UI — opening it in a browser returns a JSON key error, that is expected |
+| `http://127.0.0.1:19000/...` | inside the container only | Never reachable from your browser/host; do not use it outside the container |
 
 The management link printed in `docker compose logs` expires after 10 minutes.
 It shows the internal address `http://127.0.0.1:19000/#login=...`; open it as
 **`http://localhost:18900/#login=...`** instead (same `#login=...` fragment,
-host port through socat). If the link expires, open `http://localhost:18900/`
+host port through socat). A link from a previous run (different `#login=` value)
+is invalid once expired. If the link expires, open `http://localhost:18900/`
 and log in with the `forwardKey` printed by `./scripts/get-key.sh`.
 
 ### Call the API
+
+Pick a model id from `./scripts/test-api.sh` output (ids end in `-free`,
+e.g. `deepseek-v4.1-flash-free`):
 
 ```bash
 KEY="$(docker compose exec -T ofm node -e '
@@ -119,12 +131,17 @@ curl http://localhost:18900/v1/chat/completions \
   -H "Authorization: Bearer $KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "kimi-k3",
+    "model": "deepseek-v4.1-flash-free",
     "messages": [{"role": "user", "content": "Say hello in one sentence."}]
   }'
 ```
 
 `./scripts/test-api.sh` runs the model-list smoke test automatically.
+
+**LAN relay note:** the log's `172.18.0.2` address is the Docker bridge IP of
+the container. Other machines on your LAN must use the **host's** LAN IP
+(`hostname -I` on the host), e.g. `http://192.168.x.x:18901/v1`, with the
+`standaloneLanKey`.
 
 ## Ports
 
@@ -166,6 +183,37 @@ A `.env` file at the project root overrides Compose variables (see `.env.example
   host port in `docker-compose.yml`, e.g. `38900:18900`.
 - **`test-api.sh` hangs:** the service fell back to another port; check
   `docker compose logs ofm`, rebuild, and re-run `./scripts/get-key.sh`.
+
+### Container keeps restarting (`Restarting (N)`)
+
+Typical log: `启动失败：数据目录已有服务运行 ... service.lock` (EEXIST) —
+a stale lock file or a leftover node process holding the lock socket.
+
+1. Fast recovery (does everything below in one shot):
+
+   ```bash
+   ./scripts/reset.sh
+   ```
+
+2. Manual equivalent:
+
+   ```bash
+   docker compose down
+   rm -f ./data/service.lock
+   chmod -R 777 ./data
+   docker compose up -d --build     # --build IS required after replacing files
+   ```
+
+   > Plain `docker compose up -d` reuses the old image; entrypoint changes only
+   > apply after `--build`. If logs lack the `[entrypoint] node exited with code`
+   > line, you are still running the old image.
+
+3. Port conflict instead of a lock error: check the host with
+   `ss -ltnp | grep -E ':18900|:18901'`, then remap the left side of the
+   `ports:` entries in `docker-compose.yml` (e.g. `38900:18900`).
+
+4. `docker compose ps` should show `Up (healthy)` after ~25 s;
+   `docker compose logs -f ofm` then prints the one-time management link.
 
 ## Data persistence
 
@@ -228,6 +276,7 @@ ofm-docker/
     ├── setup-docker-goinfre.sh   # redirect CLI/buildx/daemon state to goinfre
     ├── start-rootless-docker.sh  # no-sudo daemon on goinfre
     ├── entrypoint.sh             # node CLI + optional socat forwarder
+    ├── reset.sh                  # recovery from a restart loop / stale lock
     ├── get-key.sh                # prints forwardKey / standaloneLanKey
     └── test-api.sh               # GET /v1/models smoke test
 ```

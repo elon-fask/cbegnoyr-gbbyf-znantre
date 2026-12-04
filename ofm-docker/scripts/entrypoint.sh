@@ -21,7 +21,19 @@ NO_REFRESH="${NO_REFRESH:-0}"
 
 mkdir -p "$DATA_DIR"
 # Best-effort: with a bind-mounted host dir the container uid must be able to write.
-chmod 777 "$DATA_DIR" 2>/dev/null || true
+chmod -R 777 "$DATA_DIR" 2>/dev/null || true
+
+# Kill a leftover standalone process from a crashed previous entry in this
+# container (it holds the abstract lock socket the new process would collide with).
+pkill -f 'packages/standalone/cli.mjs' 2>/dev/null || true
+sleep 1
+
+# Drop a stale file lock left by an unclean previous stop.
+if [[ -f "$DATA_DIR/service.lock" ]]; then
+  rm -f "$DATA_DIR/service.lock" \
+    && echo "[entrypoint] removed stale $DATA_DIR/service.lock" \
+    || echo "[entrypoint] WARN: could not remove $DATA_DIR/service.lock (permissions)"
+fi
 
 ARGS=(--data-dir "$DATA_DIR" --port "$INTERNAL_PORT")
 [[ "$NO_REFRESH" == "1" ]] && ARGS+=(--no-refresh)
@@ -30,11 +42,12 @@ ARGS=(--data-dir "$DATA_DIR" --port "$INTERNAL_PORT")
 SOCAT_PID=""
 NODE_PID=""
 
-cleanup() {
+shutdown() {
   [[ -n "$NODE_PID" ]] && kill -TERM "$NODE_PID" 2>/dev/null || true
+  wait "$NODE_PID" 2>/dev/null || true
   [[ -n "$SOCAT_PID" ]] && kill -TERM "$SOCAT_PID" 2>/dev/null || true
 }
-trap cleanup TERM INT
+trap shutdown TERM INT
 
 # Republish the loopback-only node service on a reachable port.
 if [[ "$ENABLE_SOCAT" == "1" ]]; then
@@ -49,6 +62,13 @@ echo "[entrypoint] data dir: $DATA_DIR | node: 127.0.0.1:$INTERNAL_PORT | lan re
 node /app/packages/standalone/cli.mjs "${ARGS[@]}" &
 NODE_PID=$!
 
-# Wait for node; forward its exit status.
-wait "$NODE_PID" || true
-cleanup
+# Wait and propagate node's REAL exit code (an earlier wrapper masked failures
+# as exit 0, which hid crashes behind an endless restart loop).
+set +e
+wait "$NODE_PID"
+RC=$?
+set -e
+
+[[ -n "$SOCAT_PID" ]] && kill -TERM "$SOCAT_PID" 2>/dev/null || true
+echo "[entrypoint] node exited with code $RC"
+exit "$RC"

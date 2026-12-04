@@ -46,6 +46,7 @@ services:
       # Bind mount: settings.json (keys), usage stats, lock file live in
       # ./data next to this file, so everything stays on /goinfre.
       - ./data:/data
+    stop_grace_period: 20s
     restart: unless-stopped
     healthcheck:
       test:
