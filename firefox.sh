@@ -1,6 +1,6 @@
 #!/bin/bash
 
-DURATION=10
+DURATION=100
 LOCK_CMD="ft_lock"
 
 export DISPLAY="${DISPLAY:-:0}"
